@@ -1,0 +1,126 @@
+{
+  "version": 3,
+  "updated_at": "2026-11-29T13:30:36Z",
+  "markets": {
+    "tw": {
+      "attempted_at": "2026-11-29T13:30:36Z",
+      "expected_dates": [
+        "2026-11-26",
+        "2026-11-27"
+      ],
+      "instruments": {
+        "TAIEX": {
+          "quote": {
+            "rows": [
+              {
+                "date": "2026-11-26",
+                "open": "38435.99",
+                "high": "39459.95",
+                "low": "38435.99",
+                "close": "39151.81"
+              },
+              {
+                "date": "2026-11-27",
+                "open": "39168.57",
+                "high": "39495.41",
+                "low": "38890.53",
+                "close": "39308.08"
+              }
+            ],
+            "sources": [
+              "TWSE"
+            ],
+            "grade": "official",
+            "ath": {
+              "start": "2024-01-02",
+              "date": "2026-10-06",
+              "close": "49822.55",
+              "verified": false,
+              "coverage": "observations_only"
+            },
+            "basis": "price_index",
+            "session": "regular",
+            "verified_at": "2026-11-29T13:30:36Z"
+          },
+          "issue": null
+        },
+        "0050": {
+          "quote": {
+            "rows": [
+              {
+                "date": "2026-11-26",
+                "open": "91.60",
+                "high": "93.20",
+                "low": "90.80",
+                "close": "92.85"
+              },
+              {
+                "date": "2026-11-27",
+                "open": "92.80",
+                "high": "93.00",
+                "low": "91.60",
+                "close": "92.40"
+              }
+            ],
+            "sources": [
+              "TWSE"
+            ],
+            "grade": "official",
+            "ath": {
+              "start": "2025-06-18",
+              "date": "2026-10-06",
+              "close": "116.50",
+              "verified": false,
+              "coverage": "observations_only"
+            },
+            "basis": "as_traded",
+            "session": "regular",
+            "verified_at": "2026-11-29T13:30:36Z"
+          },
+          "issue": null
+        }
+      }
+    },
+    "us": {
+      "attempted_at": "2026-11-29T12:40:19Z",
+      "expected_dates": [
+        "2026-11-25",
+        "2026-11-27"
+      ],
+      "instruments": {
+        "SPX": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        },
+        "NDX": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        },
+        "SOX": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        },
+        "DJIA": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        },
+        "VOO": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        },
+        "QQQM": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        },
+        "SOXQ": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        },
+        "VIX": {
+          "quote": null,
+          "issue": "source_unconfigured"
+        }
+      }
+    }
+  }
+}

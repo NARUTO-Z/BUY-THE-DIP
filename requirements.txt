@@ -1,0 +1,3 @@
+exchange-calendars==4.11.1
+# exchange-calendars 4.11.1 expects pandas 2.x timestamp behavior.
+pandas==2.3.3

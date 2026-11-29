@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1119">
+  <title>BUY THE DIP</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script type="module" src="assets/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <div class="topline"><span><i></i> 台美股收盤監控</span><a href="../">舊版首頁</a></div>
+      <h1>BUY THE DIP</h1>
+      <p class="tagline">不預測底部，只執行策略。</p>
+      <nav aria-label="頁面導覽">
+        <a href="#indices">五大指數</a><a href="#etfs">四檔 ETF</a><a href="#vix">VIX</a><a href="#simulator">加碼模擬器</a>
+      </nav>
+    </header>
+    <aside class="update" aria-live="polite">
+      <div><span class="eyebrow">行情同步</span><p id="update-status">正在讀取行情…</p></div>
+      <button id="refresh" type="button">重新讀取</button>
+    </aside>
+    <section id="indices" aria-labelledby="index-heading">
+      <h2 id="index-heading">五大指數</h2><div class="grid" id="index-cards"></div>
+    </section>
+    <section id="etfs" aria-labelledby="etf-heading">
+      <h2 id="etf-heading">四檔 ETF</h2><div class="grid" id="etf-cards"></div>
+    </section>
+    <section id="vix" aria-labelledby="vix-heading">
+      <h2 id="vix-heading">VIX <small>波動率指數</small></h2>
+      <div id="vix-card" class="card"></div>
+    </section>
+    <section id="simulator" aria-labelledby="sim-heading">
+      <h2 id="sim-heading">股災加碼模擬器 <small>v2.0</small></h2>
+      <div class="card simulator">
+        <p class="sim-note">試算與投入紀錄只儲存在此瀏覽器。支援手動假設達標。</p>
+        <label for="total">加碼總額（NT$）</label>
+        <input id="total" type="number" min="0" max="1000000000000" step="1" inputmode="numeric" value="300000">
+        <div class="sliders">
+          <label for="tw-weight">0050 比例 <output id="tw-label"></output><input id="tw-weight" type="range" min="0" max="100" value="60"></label>
+          <label for="voo-weight">VOO 比例 <output id="voo-label"></output><input id="voo-weight" type="range" min="0" max="40" value="20"></label>
+        </div>
+        <div id="allocation-bar" class="allocation" role="img"></div>
+        <div id="allocation-legend" class="allocation-legend"></div>
+        <p id="sim-error" class="warning" role="status"></p>
+        <div id="stages" class="stages"></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
