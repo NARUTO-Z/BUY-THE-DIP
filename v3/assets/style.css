@@ -93,3 +93,5 @@ summary { cursor: pointer; color: var(--ice); font-size: .875rem; }
 .stage-entry input[type=checkbox] { accent-color: var(--emerald); }
 .funds { color: var(--emerald); font-size: .9rem; }
 @media (max-width: 350px) { main { padding-inline: .65rem; } .card { padding: .7rem; } .stage-entry { grid-template-columns: 1fr; } }
+
+.quote-reference { display: inline-block; margin-top: .65rem; font-size: .875rem; }

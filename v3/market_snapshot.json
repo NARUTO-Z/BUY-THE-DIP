@@ -1,9 +1,9 @@
 {
   "version": 3,
-  "updated_at": "2026-11-29T12:40:19Z",
+  "updated_at": "2026-11-29T13:30:36Z",
   "markets": {
     "tw": {
-      "attempted_at": "2026-11-29T12:40:19Z",
+      "attempted_at": "2026-11-29T13:30:36Z",
       "expected_dates": [
         "2026-11-26",
         "2026-11-27"
@@ -32,14 +32,15 @@
             ],
             "grade": "official",
             "ath": {
-              "start": "2026-08-31",
+              "start": "2024-01-02",
               "date": "2026-10-06",
               "close": "49822.55",
-              "verified": false
+              "verified": false,
+              "coverage": "observations_only"
             },
             "basis": "price_index",
             "session": "regular",
-            "verified_at": "2026-11-29T12:40:19Z"
+            "verified_at": "2026-11-29T13:30:36Z"
           },
           "issue": null
         },
@@ -66,14 +67,15 @@
             ],
             "grade": "official",
             "ath": {
-              "start": "2026-11-02",
-              "date": "2026-11-02",
-              "close": "104.10",
-              "verified": false
+              "start": "2025-06-18",
+              "date": "2026-10-06",
+              "close": "116.50",
+              "verified": false,
+              "coverage": "observations_only"
             },
             "basis": "as_traded",
             "session": "regular",
-            "verified_at": "2026-11-29T12:40:19Z"
+            "verified_at": "2026-11-29T13:30:36Z"
           },
           "issue": null
         }

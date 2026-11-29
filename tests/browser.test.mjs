@@ -67,6 +67,7 @@ test('v3 browser layout, quotes, failure retention, polls and local-only simulat
     assert.equal(await page.locator('#etfs .target').count(), 12);
     assert.equal(await page.locator('#indices .target').count(), 3);
     assert.equal(await page.locator('#vix .level').count(), 5);
+    assert.equal(await page.getByRole('link', { name: /Google Finance 人工查詢/ }).count(), 8);
     assert.equal(await page.locator('#vix').getByText('雙日 VIX 收盤缺值').count(), 1);
     for (const width of [320, 360, 430, 1280]) {
       await page.setViewportSize({ width, height: 900 });
@@ -79,6 +80,8 @@ test('v3 browser layout, quotes, failure retention, polls and local-only simulat
     await page.locator('canvas').first().waitFor();
     assert.ok(requests >= 2);
     assert.equal(await page.locator('canvas').count(), 9);
+    assert.equal(await page.getByText('相對已觀測高點回檔', { exact: true }).count(), 9);
+    assert.equal(await page.getByText(/已觀測最高收盤/).count(), 9);
     assert.equal(await page.locator('tbody td').count(), 72);
     assert.equal(await page.locator('.bar-label strong').first().textContent(), '43.75%');
     assert.equal(await page.locator('.risk-bar .fill').first().evaluate(node => node.style.width), '100%');

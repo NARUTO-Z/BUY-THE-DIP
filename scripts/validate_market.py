@@ -89,7 +89,11 @@ def validate(snapshot, complete=False):
             if symbol == "VIX":
                 require(ath is None, "VIX has no ATH baseline")
             else:
-                require(set(ath) == {"start", "date", "close", "verified"}, "unexpected ATH fields")
+                fields = {"start", "date", "close", "verified"}
+                require(set(ath) in (fields, fields | {"coverage"}), "unexpected ATH fields")
+                if "coverage" in ath:
+                    require(market == "tw" and ath["verified"] is False and
+                            ath["coverage"] in {"calendar_matched", "observations_only"}, "invalid reference coverage")
                 require(day(ath["start"]) <= day(ath["date"]) <= day(dates[1]), "invalid ATH dates")
                 require(type(ath["verified"]) is bool, "invalid ATH status")
                 require(price(ath["close"]) >= max(price(row["close"]) for row in rows), "ATH below current closes")

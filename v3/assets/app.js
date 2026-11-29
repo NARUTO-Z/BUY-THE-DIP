@@ -7,6 +7,11 @@ const byId = id => document.getElementById(id);
 const names = { TAIEX: '台灣加權', SPX: 'S&P 500', NDX: 'Nasdaq-100', SOX: '費城半導體',
   DJIA: '道瓊工業', '0050': '元大台灣 50', VOO: 'Vanguard S&P 500',
   QQQM: 'Invesco Nasdaq 100', SOXQ: 'Invesco PHLX Semiconductor' };
+const googleTickers = {
+  SPX: '.INX:INDEXSP', NDX: 'NDX:INDEXNASDAQ', SOX: 'SOX:INDEXNASDAQ',
+  DJIA: '.DJI:INDEXDJX', VOO: 'VOO:NYSEARCA', QQQM: 'QQQM:NASDAQ',
+  SOXQ: 'SOXQ:NASDAQ', VIX: 'VIX:INDEXCBOE',
+};
 const issues = { pending: '尚未同步', source_unconfigured: '尚未設定具展示授權的來源',
   source_failed: '更新失敗或交易日未齊', source_conflict: '獨立來源數值不一致', session_pending: '正常交易時段尚未結束', stale: '已過預期更新時間' };
 const grades = { official: '官方來源', cross_checked: '獨立來源交叉驗證', candidate: '單一來源候選' };
@@ -51,6 +56,12 @@ function sourceTag(quote) {
   return quote ? safe(quote.sources.join(' / ')) + ' · ' + grades[quote.grade] : '缺值';
 }
 
+function referenceLink(symbol) {
+  const ticker = googleTickers[symbol];
+  return ticker ? `<a class="quote-reference" href="https://www.google.com/finance/quote/${encodeURIComponent(ticker)}"
+    target="_blank" rel="noopener noreferrer" aria-label="${symbol} Google Finance 人工查詢">Google Finance 人工查詢</a>` : '';
+}
+
 function issueTag(issue, quote) {
   return issue ? `<p class="warning">${issues[issue] ?? '行情不可用'}${quote ? ' · 顯示前次有效行情' : ''}</p>` : '';
 }
@@ -90,18 +101,19 @@ function card(symbol, etf) {
       <span class="metric ${sign(delta)}">${last ? positive(change(units(last.close), units(prev.close)), delta) + '%' : '—'}</span></div>
     <p class="muted">最近兩個交易日 ${last ? `${safe(last.date)} · ${safe(prev.date)}` : '—'}</p>
     ${issueTag(issue, quote)}
-    <div class="bar-label"><span>收盤回檔</span><strong>${bar.value}</strong></div>
+    <div class="bar-label"><span>${quote?.ath.verified ? '收盤回檔' : '相對已觀測高點回檔'}</span><strong>${bar.value}</strong></div>
     <div class="risk-bar" aria-label="回檔 ${bar.value}" role="img">
       <span class="fill" style="width:${bar.width}%;background:${bar.color}"></span>
       <i class="tick" style="left:50%"></i><i class="tick" style="left:75%"></i>
     </div>
     <div class="ticks"><span>0%</span><span>20%</span><span>30%</span><span>40%</span></div>
-    <p class="muted">${quote?.ath.verified ? '歷史最高收盤' : '最高收盤參考基準'} ${quote ? `${fmt(quote.ath.close)} · ${safe(quote.ath.date)}` : '—'}</p>
-    ${quote ? `<p class="muted">資料起點 ${safe(quote.ath.start)} · ${quote.basis === 'split_adjusted' ? '分割一致口徑' : quote.basis === 'as_traded' ? '交易原價' : '價格指數'}</p>
+    <p class="muted">${quote?.ath.verified ? '歷史最高收盤' : '已觀測最高收盤（參考）'} ${quote ? `${fmt(quote.ath.close)} · ${safe(quote.ath.date)}` : '—'}</p>
+    ${quote ? `<p class="muted">觀測起點 ${safe(quote.ath.start)}${quote.ath.coverage === 'observations_only' ? ' · 區間可能缺日' : ''} · ${quote.basis === 'split_adjusted' ? '分割一致口徑' : quote.basis === 'as_traded' ? '交易原價' : '價格指數'}</p>
       <canvas id="chart-${symbol}" role="img" aria-label="${symbol} 雙日 K 線與前收盤虛線"></canvas>` :
       '<div class="no-chart">雙日 K 線缺值</div>'}
     <p class="muted metric">${extra}</p>${table}
     <div class="targets">${levels.map(level => targetRow(quote, issue, level, etf)).join('')}</div>
+    ${referenceLink(symbol)}
   </article>`;
 }
 
@@ -179,7 +191,7 @@ function renderMarkets() {
     <div class="levels" role="img" aria-label="VIX 五階市場狀態">
       ${vixLevels.map(([label, range, color], index) =>
         `<div class="level ${active === index ? 'active' : ''}" style="--level:${color}">${label}<span>${safe(range)}</span></div>`).join('')}
-    </div>`;
+    </div>${referenceLink('VIX')}`;
 }
 
 const storageKey = 'buy-the-dip-v3-simulator';

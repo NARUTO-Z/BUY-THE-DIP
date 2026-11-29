@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from update_market import (blank, calendar, expected_sessions, history, licensed_rows, publish,
                            update)
-from update_market import fetch, parse_twse, us_quote
+from update_market import fetch, parse_twse, twse_month, twse_peak, twse_rows, us_quote
 from validate_market import SYMBOLS, keys, validate
 
 
@@ -127,6 +127,9 @@ class MarketTest(unittest.TestCase):
         payload = {"stat": "OK", "fields": ["日期", "開盤指數", "最高指數", "最低指數", "收盤指數"],
                    "data": [["115/11/27", "1,025.5", "1,026.0", "1,021.2", "1,024.2"]]}
         self.assertEqual(parse_twse("TAIEX", payload)[0]["open"], "1025.5")
+        english = {**payload, "fields": ["Date", "Opening Index", "Highest Index", "Lowest Index", "Closing Index"],
+                   "data": [["2026/11/27", *payload["data"][0][1:]]]}
+        self.assertEqual(parse_twse("TAIEX", english), parse_twse("TAIEX", payload))
         with patch.dict("os.environ", {"CBOE_VIX_PUBLICATION_AUTHORIZED": "false"}):
             self.assertIsNone(fetch("VIX", ["2026-11-25", "2026-11-27"], self.us, None, {}))
 
@@ -149,6 +152,64 @@ class MarketTest(unittest.TestCase):
         with patch("update_market.configured_feed", side_effect=[data, altered]):
             with self.assertRaisesRegex(ValueError, "disagree"):
                 us_quote("SPX", expected, self.us, cfg)
+
+    def test_tw_reference_peak_survives_incomplete_backfill_and_round_trip(self):
+        first, last = "2026-11-26", "2026-11-27"
+        observed = {session: fake_row("TAIEX", session) for session in (first, last)}
+        old = {"rows": [observed[first], observed[last]], "ath": {
+            "start": "2024-01-02", "date": "2026-10-06", "close": "120", "verified": False,
+            "coverage": "observations_only",
+        }}
+        self.assertEqual(twse_peak(observed, old, self.tw), old["ath"])
+        disconnected = {"2026-12-01": fake_row("TAIEX", "2026-12-01", "125")}
+        result = twse_peak(disconnected, old, self.tw)
+        self.assertEqual(result, {**old["ath"], "date": "2026-12-01", "close": "125"})
+
+        snapshot = blank()
+        with patch("update_market.sleep"):
+            update(snapshot, "tw", NOW, self.tw, {}, fake_fetch)
+        snapshot["markets"]["tw"]["instruments"]["TAIEX"]["quote"]["ath"] = old["ath"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot.json"
+            publish(path, snapshot)
+            reloaded = json.loads(path.read_text())
+        self.assertEqual(reloaded, snapshot)
+
+    def test_twse_peak_requires_full_interval_before_replacing_a_corrected_high(self):
+        old = {"rows": [fake_row("TAIEX", "2026-11-26"), fake_row("TAIEX", "2026-11-27")],
+               "ath": {"start": "2026-11-24", "date": "2026-11-27", "close": "120", "verified": False}}
+        rows = {row["date"]: row for row in old["rows"]}
+        with self.assertRaisesRegex(ValueError, "full history rebuild"):
+            twse_peak(rows, old, self.tw)
+
+    @patch("update_market.sleep")
+    def test_twse_alternate_route_checks_month_and_0050_excludes_prior_basis(self, _sleep):
+        payload = {"stat": "OK", "fields": ["日期", "開盤價", "最高價", "最低價", "收盤價"],
+                   "data": [["114/06/10", "200", "201", "192", "199"],
+                            ["114/06/18", "50", "51", "49", "50"],
+                            ["114/06/19", "50", "52", "49", "51"]]}
+        wrong_month = {**payload, "data": [["114/05/20", "50", "51", "49", "50"]]}
+        with patch("update_market.download", side_effect=[json.dumps(wrong_month), json.dumps(payload)]) as request:
+            self.assertEqual(len(twse_month("0050", moment("2025-06-01").date())), 3)
+            self.assertIn("/exchangeReport/STOCK_DAY?", request.call_args.args[0])
+        with patch("update_market.download", return_value=json.dumps(payload)):
+            self.assertEqual([row["date"] for row in twse_rows("0050", ["2025-06-18", "2025-06-19"], None)],
+                             ["2025-06-18", "2025-06-19"])
+
+    @patch("update_market.sleep")
+    def test_us_config_failure_leaves_taiwan_and_cboe_independent(self, _sleep):
+        snapshot = blank()
+        update(snapshot, "tw", NOW, self.tw, {}, fake_fetch)
+        saved = copy.deepcopy(snapshot["markets"]["tw"])
+        with patch.dict("os.environ", {"CBOE_VIX_PUBLICATION_AUTHORIZED": "true"}):
+            with patch("update_market.cboe_rows", return_value=[
+                fake_row("VIX", "2026-11-25", "20"), fake_row("VIX", "2026-11-27", "22"),
+            ]):
+                update(snapshot, "us", NOW, self.us, {"_invalid_us_config": True})
+        self.assertEqual(snapshot["markets"]["tw"], saved)
+        self.assertEqual(snapshot["markets"]["us"]["instruments"]["SPX"]["issue"], "source_failed")
+        self.assertEqual(snapshot["markets"]["us"]["instruments"]["VIX"]["quote"]["grade"], "official")
+        self.assertEqual(validate(snapshot), 18)
 
     def test_public_json_excludes_secrets_fixture_and_personal_data(self):
         path = ROOT / "v3/market_snapshot.json"

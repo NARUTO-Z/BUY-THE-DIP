@@ -22,6 +22,7 @@ CBOE = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 PATH = Path(__file__).resolve().parents[1] / "v3/market_snapshot.json"
 # 0050 resumed trading after its 2025 split. Use only post-split observations.
 FIRST_0050_ON_CURRENT_BASIS = date(2025, 6, 18)
+TW_HISTORY_START = {"TAIEX": date(2024, 1, 1), "0050": FIRST_0050_ON_CURRENT_BASIS}
 # Latest acceptable start for a claim of full history. Some index histories
 # extend before the calendar we can validate and will retain reference status.
 HISTORY_CUTOFF = {
@@ -86,11 +87,17 @@ def roc_day(value):
 def parse_twse(symbol, payload):
     require(payload["stat"] == "OK" and isinstance(payload["data"], list), "TWSE rejected request")
     fields = payload["fields"]
-    date_col = fields.index("日期")
-    names = ("開盤指數", "最高指數", "最低指數", "收盤指數") if symbol == "TAIEX" else (
-        "開盤價", "最高價", "最低價", "收盤價")
+    english = symbol == "TAIEX" and "Date" in fields
+    date_col = fields.index("Date" if english else "日期")
+    if english:
+        names = ("Opening Index", "Highest Index", "Lowest Index", "Closing Index")
+    elif symbol == "TAIEX":
+        names = ("開盤指數", "最高指數", "最低指數", "收盤指數")
+    else:
+        names = ("開盤價", "最高價", "最低價", "收盤價")
     columns = [fields.index(name) for name in names]
-    return [{"date": roc_day(values[date_col]), **{
+    return [{"date": (date.fromisoformat(values[date_col].strip().replace("/", "-")).isoformat()
+                      if english else roc_day(values[date_col])), **{
         key: numeric(values[column]) for key, column in zip(keys(symbol), columns)
     }} for values in payload["data"] if all(values[i].strip() not in {"--", "---"} for i in columns)]
 
@@ -102,33 +109,47 @@ def month_list(start, end):
         month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
-def twse_rows(symbol, expected, old):
+def twse_month(symbol, month):
+    params = {"date": month.strftime("%Y%m%d"), "response": "json"}
+    routes = ("/rwd/zh/TAIEX/MI_5MINS_HIST", "/rwd/en/TAIEX/MI_5MINS_HIST")
+    if symbol == "0050":
+        params["stockNo"] = "0050"
+        routes = ("/rwd/zh/afterTrading/STOCK_DAY", "/exchangeReport/STOCK_DAY")
+    for index, route in enumerate(routes):
+        try:
+            # The alternate TWSE route uses its legacy response/date query order.
+            query = urlencode({"response": params["response"], **params} if index and symbol == "0050" else params)
+            payload = json.loads(download(f"{TWSE}{route}?{query}"))
+            rows = parse_twse(symbol, payload)
+            require(rows and all(day(row["date"]).replace(day=1) == month for row in rows),
+                    "TWSE response is empty or from another month")
+            for row in rows:
+                row_values(symbol, row)
+            require(len({row["date"] for row in rows}) == len(rows), "duplicate day in TWSE month")
+            return rows
+        except (ValueError, KeyError, OSError, TypeError, ArithmeticError):
+            LOG.warning("%s: TWSE %s endpoint unavailable or rejected", symbol, month.isoformat())
+        sleep(2)
+    raise ValueError("monthly TWSE observations unavailable")
+
+
+def twse_rows(symbol, expected, old, backfill=False):
     latest = day(expected[-1])
     previous = day(expected[0])
-    if old:
-        start = min(previous, day(old["rows"][-1]["date"]))
-    else:
-        start = min(previous, latest - timedelta(days=90))
-    if symbol == "0050":
-        start = max(start, FIRST_0050_ON_CURRENT_BASIS)
+    start = TW_HISTORY_START[symbol]
+    if old and not backfill:
+        start = max(start, min(previous, day(old["rows"][-1]["date"])))
     for index, month in enumerate(reversed(list(month_list(start, latest)))):
         if index:
             sleep(2)
-        params = {"date": month.strftime("%Y%m%d"), "response": "json"}
-        endpoint = "/rwd/zh/TAIEX/MI_5MINS_HIST"
-        if symbol == "0050":
-            endpoint = "/rwd/zh/afterTrading/STOCK_DAY"
-            params["stockNo"] = "0050"
         try:
-            payload = json.loads(download(f"{TWSE}{endpoint}?{urlencode(params)}"))
-            rows = parse_twse(symbol, payload)
-        except (ValueError, KeyError, OSError, TypeError, ArithmeticError):
+            rows = twse_month(symbol, month)
+        except ValueError:
             if month >= previous.replace(day=1):
                 raise
-            LOG.warning("%s: history truncated at a prior month", symbol)
-            break
+            # Older gaps constrain the reference coverage, not the current pair.
+            continue
         yield from (row for row in rows if start <= day(row["date"]))
-
 
 
 def cboe_rows(expected):
@@ -151,7 +172,7 @@ def licensed_rows(text, symbol):
         yield {key: record[key] for key in ("date", *keys(symbol))}
 
 
-def history(symbol, rows, latest, exchange, earliest=None):
+def history(symbol, rows, latest, exchange, earliest=None, *, strict_calendar=True):
     result = {}
     for row in rows:
         row_values(symbol, row)
@@ -160,7 +181,7 @@ def history(symbol, rows, latest, exchange, earliest=None):
             continue
         require(row["date"] not in result, "duplicate regular session")
         result[row["date"]] = row
-    if result:
+    if result and strict_calendar:
         valid = calendar_dates(exchange, min(result), max(result))
         require(result.keys() <= valid, "non-trading date in feed")
     return result
@@ -188,17 +209,24 @@ def peak(rows, start, verified):
 
 def twse_peak(rows, old, exchange):
     start = min(rows)
+    gap_free = calendar_dates(exchange, start, max(rows)) == rows.keys()
     if old:
         baseline = old["ath"]
         last = old["rows"][-1]["date"]
-        if calendar_dates(exchange, last, max(rows)) <= rows.keys():
-            # Carry the historic maximum only across continuous sessions and unchanged observations.
-            if last in rows and match("TAIEX", rows[last], old["rows"][-1]):
-                old_day = baseline["date"]
-                if old_day not in rows or price(rows[old_day]["close"]) == price(baseline["close"]):
-                    rows = {**rows, old_day: rows.get(old_day, {"date": old_day, "close": baseline["close"]})}
-                    start = min(start, baseline["start"])
-    return peak(rows, start, False)
+        old_day = baseline["date"]
+        bridged = last in rows and match("TAIEX", rows[last], old["rows"][-1])
+        corrected_peak = old_day in rows and price(rows[old_day]["close"]) != price(baseline["close"])
+        if corrected_peak:
+            # Only replace a corrected maximum if the full prior interval was reviewed.
+            require(calendar_dates(exchange, baseline["start"], max(rows)) <= rows.keys(),
+                    "older reference peak correction needs a full history rebuild")
+        elif old_day not in rows:
+            rows = {**rows, old_day: {"date": old_day, "close": baseline["close"]}}
+        old_start = baseline["start"]
+        if old_start < start:
+            gap_free = gap_free and bridged and baseline.get("coverage") == "calendar_matched"
+            start = old_start
+    return {**peak(rows, start, False), "coverage": "calendar_matched" if gap_free else "observations_only"}
 
 
 def configured_feed(config, symbol, latest, exchange):
@@ -253,9 +281,12 @@ def fetch(symbol, expected, exchange, old, config):
     if symbol == "VIX" and os.environ.get("CBOE_VIX_PUBLICATION_AUTHORIZED") != "true":
         return None
     if symbol not in (*SYMBOLS["tw"], "VIX"):
+        require(not config.get("_invalid_us_config"), "invalid US market feed configuration")
         return us_quote(symbol, expected, exchange, config.get(symbol, []))
-    raw = cboe_rows(expected) if symbol == "VIX" else twse_rows(symbol, expected, old)
-    rows = history(symbol, raw, day(expected[-1]), exchange)
+    raw = cboe_rows(expected) if symbol == "VIX" else twse_rows(symbol, expected, old, config.get("_tw_backfill", False))
+    # TWSE archives can include special sessions the modeled calendar omits.
+    # Use them as reference observations; the two displayed dates still match its session checks.
+    rows = history(symbol, raw, day(expected[-1]), exchange, strict_calendar=symbol == "VIX")
     pair = verify_pair(rows, expected)
     if symbol == "0050":
         # Stop on a discontinuity until the official split-adjustment basis is confirmed.
@@ -321,6 +352,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--market", required=True, choices=("tw", "us", "all"))
     parser.add_argument("--path", type=Path, default=PATH)
+    parser.add_argument("--backfill-tw", action="store_true", help="Rebuild Taiwan reference history from TW_HISTORY_START")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     snapshot = json.loads(args.path.read_text(encoding="utf-8")) if args.path.exists() else blank()
@@ -328,8 +360,15 @@ def main():
     markets = tuple(SYMBOLS) if args.market == "all" else (args.market,)
     now = datetime.now(timezone.utc)
     try:
-        config = json.loads(os.environ.get("US_MARKET_FEEDS") or "{}")
-        require(isinstance(config, dict), "US_MARKET_FEEDS must be a JSON object")
+        config = {}
+        if "us" in markets:
+            try:
+                config = json.loads(os.environ.get("US_MARKET_FEEDS") or "{}")
+                require(isinstance(config, dict), "US_MARKET_FEEDS must be a JSON object")
+            except ValueError:
+                LOG.warning("Invalid US_MARKET_FEEDS; retaining affected US quotes")
+                config = {"_invalid_us_config": True}
+        config["_tw_backfill"] = args.backfill_tw
         for market in markets:
             update(snapshot, market, now, calendar(market), config)
         publish(args.path, snapshot)
