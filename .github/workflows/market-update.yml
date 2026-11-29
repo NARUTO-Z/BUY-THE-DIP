@@ -1,0 +1,121 @@
+name: Market snapshot and Pages
+
+on:
+  pull_request:
+  push:
+    branches: [main, feature/buy-the-dip-v3]
+  schedule:
+    # Tue–Sat at 07:00 Asia/Taipei (UTC+8).
+    - cron: '0 23 * * 1-5'
+    # Mon–Fri at 14:00 Asia/Taipei (UTC+8).
+    - cron: '0 6 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      market:
+        description: Market to update
+        type: choice
+        options: [all, tw, us]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: market-pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests
+      - run: python scripts/validate_market.py v3/market_snapshot.json
+      - run: node --test tests/market.test.mjs
+      - run: npm ci --prefix tests
+      - run: npm exec --prefix tests -- playwright install --with-deps chromium
+      - run: node --test tests/browser.test.mjs
+
+  snapshot:
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.test.result == 'success')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      has_issues: ${{ steps.refresh.outputs.has_issues }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Refresh public snapshot
+        id: refresh
+        if: github.event_name != 'push'
+        env:
+          MARKET: ${{ inputs.market || (github.event.schedule == '0 6 * * 1-5' && 'tw' || 'us') }}
+          US_MARKET_FEEDS: ${{ secrets.US_MARKET_FEEDS }}
+          CBOE_VIX_PUBLICATION_AUTHORIZED: ${{ vars.CBOE_VIX_PUBLICATION_AUTHORIZED }}
+        run: |
+          python -m pip install -r requirements.txt
+          status=0
+          python scripts/update_market.py --market "$MARKET" || status=$?
+          echo "has_issues=$status" >> "$GITHUB_OUTPUT"
+          python scripts/validate_market.py v3/market_snapshot.json
+      - name: Save latest usable snapshot
+        if: github.event_name != 'push'
+        run: |
+          git add -- v3/market_snapshot.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update v3 market snapshot'
+            git push origin HEAD:main
+          fi
+      - name: Package Pages with the original home and v3
+        if: vars.V3_PAGES_ACTIONS == 'true'
+        run: |
+          mkdir pages
+          cp index.html pages/
+          cp -R v3 pages/
+      - uses: actions/upload-pages-artifact@v3
+        if: vars.V3_PAGES_ACTIONS == 'true'
+        with:
+          path: pages
+
+  deploy:
+    if: vars.V3_PAGES_ACTIONS == 'true'
+    needs: snapshot
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+
+  report:
+    if: always() && needs.snapshot.result == 'success' && needs.snapshot.outputs.has_issues != '' && needs.snapshot.outputs.has_issues != '0'
+    needs: [snapshot, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::At least one requested quote was unavailable or the update aborted. See refresh logs and the latest usable snapshot."
+          exit 1
