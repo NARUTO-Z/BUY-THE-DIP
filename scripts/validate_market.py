@@ -36,12 +36,12 @@ def keys(symbol):
 
 
 def row_values(symbol, row):
-    require(set(row) == {"date", *keys(symbol)}, f"{symbol}: unexpected row fields")
+    require({"date", "close"} <= row.keys() <= {"date", *keys(symbol)}, f"{symbol}: unexpected row fields")
     day(row["date"])
-    values = [price(row[key]) for key in keys(symbol)]
-    if symbol != "VIX":
-        o, h, l, c = values
-        require(l <= min(o, c) <= max(o, c) <= h, f"{symbol}: invalid OHLC")
+    values = {key: price(row[key]) for key in keys(symbol) if key in row}
+    o, h, l, c = (values.get(key) for key in KEYS)
+    traded = [value for value in (o, c) if value is not None]
+    require((l is None or l <= min(traded)) and (h is None or max(traded) <= h), f"{symbol}: invalid OHLC")
     return values
 
 
@@ -50,7 +50,7 @@ def iso_time(value):
 
 
 def validate(snapshot, complete=False):
-    require(snapshot["version"] == 3 and set(snapshot["markets"]) == set(SYMBOLS), "invalid snapshot version or markets")
+    require(set(snapshot) == {"version", "updated_at", "markets"} and snapshot["version"] == 3 and set(snapshot["markets"]) == set(SYMBOLS), "invalid snapshot version or markets")
     if snapshot["updated_at"] is not None:
         iso_time(snapshot["updated_at"])
     count = 0
@@ -78,23 +78,23 @@ def validate(snapshot, complete=False):
             require(len(set(s.casefold() for s in sources)) == len(sources) == (2 if quote["grade"] == "cross_checked" else 1), "invalid source count")
             require(group["attempted_at"] and iso_time(quote["verified_at"]) <= iso_time(group["attempted_at"]), "invalid quote verification time")
             rows = quote["rows"]
-            require(len(rows) == 2, "two sessions required")
+            require(1 <= len(rows) <= 2, "one or two sessions required")
             for row in rows:
                 count += len(row_values(symbol, row))
             dates = [row["date"] for row in rows]
-            require(dates[0] < dates[1] and expected and dates[1] <= expected[1], "invalid quote dates")
+            require(dates == sorted(set(dates)) and expected and dates[-1] <= expected[-1], "invalid quote dates")
             if item["issue"] is None:
-                require(dates == expected, "quote must match both expected dates")
+                require(dates == expected[-len(dates):], "quote must match expected dates")
             ath = quote["ath"]
             if symbol == "VIX":
                 require(ath is None, "VIX has no ATH baseline")
-            else:
+            elif ath is not None:
                 fields = {"start", "date", "close", "verified"}
                 require(set(ath) in (fields, fields | {"coverage"}), "unexpected ATH fields")
                 if "coverage" in ath:
                     require(market == "tw" and ath["verified"] is False and
                             ath["coverage"] in {"calendar_matched", "observations_only"}, "invalid reference coverage")
-                require(day(ath["start"]) <= day(ath["date"]) <= day(dates[1]), "invalid ATH dates")
+                require(day(ath["start"]) <= day(ath["date"]) <= day(dates[-1]), "invalid ATH dates")
                 require(type(ath["verified"]) is bool, "invalid ATH status")
                 require(price(ath["close"]) >= max(price(row["close"]) for row in rows), "ATH below current closes")
     if complete:
@@ -102,7 +102,25 @@ def validate(snapshot, complete=False):
     return count
 
 
+def coverage(snapshot):
+    values = validate(snapshot)
+    dual = 0
+    strategy = 0
+    for group in snapshot["markets"].values():
+        for symbol, item in group["instruments"].items():
+            quote = item["quote"]
+            if quote is None or item["issue"] is not None:
+                continue
+            dual += len(quote["rows"]) == 2
+            strategy += (symbol != "VIX" and quote["grade"] in {"official", "cross_checked"}
+                         and bool(quote["ath"] and quote["ath"]["verified"]))
+    return values, strategy, dual
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[1] if len(sys.argv) > 1 else "v3/market_snapshot.json")
-    count = validate(json.loads(path.read_text(encoding="utf-8")), complete="--complete" in sys.argv[2:])
-    print(f"Snapshot schema valid. Present core values: {count}/74.")
+    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    count, strategy, dual = coverage(snapshot)
+    if "--complete" in sys.argv[2:]:
+        require(count == 74, f"expected 74 core values, got {count}")
+    print(f"Core values: {count}/74. Strategy ready: {strategy}/9. Current close pairs: {dual}/10.")

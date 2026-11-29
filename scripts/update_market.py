@@ -95,11 +95,34 @@ def parse_twse(symbol, payload):
         names = ("開盤指數", "最高指數", "最低指數", "收盤指數")
     else:
         names = ("開盤價", "最高價", "最低價", "收盤價")
-    columns = [fields.index(name) for name in names]
-    return [{"date": (date.fromisoformat(values[date_col].strip().replace("/", "-")).isoformat()
-                      if english else roc_day(values[date_col])), **{
-        key: numeric(values[column]) for key, column in zip(keys(symbol), columns)
-    }} for values in payload["data"] if all(values[i].strip() not in {"--", "---"} for i in columns)]
+    columns = {key: fields.index(name) for key, name in zip(keys(symbol), names) if name in fields}
+    require("close" in columns, "TWSE close column missing")
+    rows = []
+    for values in payload["data"]:
+        if values[columns["close"]].strip() in {"", "--", "---"}:
+            continue
+        session = (date.fromisoformat(values[date_col].strip().replace("/", "-")).isoformat()
+                   if english else roc_day(values[date_col]))
+        rows.append(quote_row(symbol, session, {key: values[column] for key, column in columns.items()}))
+    return rows
+
+
+def quote_row(symbol, session, value):
+    row = {"date": session, "close": numeric(value["close"])}
+    for key in ("open", "high", "low"):
+        try:
+            raw = value.get(key)
+            if raw is not None:
+                row[key] = numeric(raw)
+        except (ValueError, ArithmeticError):
+            continue
+    try:
+        row_values(symbol, row)
+        return row
+    except ValueError:
+        close_only = {"date": session, "close": row["close"]}
+        row_values(symbol, close_only)
+        return close_only
 
 
 def month_list(start, end):
@@ -162,14 +185,15 @@ def cboe_rows(expected):
 
 def licensed_rows(text, symbol):
     reader = csv.DictReader(io.StringIO(text))
-    require(reader.fieldnames is not None and set(reader.fieldnames) == {
-        "symbol", "date", "session", "basis", *keys(symbol)}, "incorrect licensed feed columns")
+    mandatory = {"symbol", "date", "session", "basis", "close"}
+    require(reader.fieldnames is not None and mandatory <= set(reader.fieldnames) <=
+            mandatory | set(keys(symbol)), "incorrect licensed feed columns")
     for record in reader:
         require(record["symbol"] == symbol, "unexpected symbol in feed")
         if record["session"] != "regular":
             continue
         require(record["basis"] == BASES[symbol], "incorrect licensed feed basis")
-        yield {key: record[key] for key in ("date", *keys(symbol))}
+        yield quote_row(symbol, record["date"], record)
 
 
 def history(symbol, rows, latest, exchange, earliest=None, *, strict_calendar=True):
@@ -191,14 +215,18 @@ def calendar_dates(exchange, start, end):
     return {session.date().isoformat() for session in exchange.sessions_in_range(day(start), day(end))}
 
 
-def verify_pair(rows, expected):
-    require(all(session in rows for session in expected), "expected sessions missing")
-    return [rows[session] for session in expected]
+def current_rows(rows, expected):
+    require(expected[-1] in rows, "latest expected close missing")
+    return [rows[session] for session in expected if session in rows]
 
 
-def match(symbol, first, second):
-    return (first["date"] == second["date"]
-            and all(price(first[key]) == price(second[key]) for key in keys(symbol)))
+def match(first, second):
+    return first["date"] == second["date"] and price(first["close"]) == price(second["close"])
+
+
+def agreed_row(symbol, first, second):
+    return {key: first[key] for key in ("date", *keys(symbol))
+            if key in {"date", "close"} or key in first and key in second and price(first[key]) == price(second[key])}
 
 
 def peak(rows, start, verified):
@@ -210,11 +238,11 @@ def peak(rows, start, verified):
 def twse_peak(rows, old, exchange):
     start = min(rows)
     gap_free = calendar_dates(exchange, start, max(rows)) == rows.keys()
-    if old:
+    if old and old["ath"]:
         baseline = old["ath"]
         last = old["rows"][-1]["date"]
         old_day = baseline["date"]
-        bridged = last in rows and match("TAIEX", rows[last], old["rows"][-1])
+        bridged = last in rows and match(rows[last], old["rows"][-1])
         corrected_peak = old_day in rows and price(rows[old_day]["close"]) != price(baseline["close"])
         if corrected_peak:
             # Only replace a corrected maximum if the full prior interval was reviewed.
@@ -255,7 +283,7 @@ def us_quote(symbol, expected, exchange, feeds):
     for feed in feeds:
         try:
             records = configured_feed(feed, symbol, latest, exchange)
-            available.append((feed, records, verify_pair(records, expected)))
+            available.append((feed, records, current_rows(records, expected)))
         except (ValueError, KeyError, OSError, TypeError, ArithmeticError):
             LOG.warning("%s: configured source unavailable or rejected", symbol)
     require(available, "no available licensed feed")
@@ -265,8 +293,12 @@ def us_quote(symbol, expected, exchange, feeds):
     grade = "candidate"
     if len(available) == 2:
         other_config, other, other_pair = available[1]
-        if not all(match(symbol, first, second) for first, second in zip(pair, other_pair)):
-            raise SourceConflict("independent sources disagree")
+        if not match(pair[-1], other_pair[-1]):
+            raise SourceConflict("independent sources disagree on latest close")
+        # A conflict or missing observation on P2 can never invalidate a matched P1.
+        other_by_day = {row["date"]: row for row in other_pair}
+        pair = [agreed_row(symbol, row, other_by_day[row["date"]]) for row in pair
+                if row["date"] in other_by_day and match(row, other_by_day[row["date"]])]
         sources.append(other_config["provider"])
         grade = "cross_checked"
         start = config.get("first_session")
@@ -274,7 +306,7 @@ def us_quote(symbol, expected, exchange, feeds):
             sessions = calendar_dates(exchange, start, expected[-1])
             verified = (sessions == records.keys() == other.keys()
                         and all(price(records[d]["close"]) == price(other[d]["close"]) for d in sessions))
-    return pair, sources, grade, peak(records, min(records), verified)
+    return pair, sources, grade, peak(records, min(records), verified) if len(records) > 1 else None
 
 
 def fetch(symbol, expected, exchange, old, config):
@@ -287,7 +319,7 @@ def fetch(symbol, expected, exchange, old, config):
     # TWSE archives can include special sessions the modeled calendar omits.
     # Use them as reference observations; the two displayed dates still match its session checks.
     rows = history(symbol, raw, day(expected[-1]), exchange, strict_calendar=symbol == "VIX")
-    pair = verify_pair(rows, expected)
+    pair = current_rows(rows, expected)
     if symbol == "0050":
         # Stop on a discontinuity until the official split-adjustment basis is confirmed.
         ordered = [price(rows[session]["close"]) for session in sorted(rows)]

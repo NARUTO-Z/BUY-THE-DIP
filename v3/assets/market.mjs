@@ -24,7 +24,7 @@ export function change(current, base) {
 
 export function target(quote, issue, threshold) {
   if (!quote?.ath) return null;
-  const close = units(quote.rows[1].close);
+  const close = units(quote.rows.at(-1).close);
   const peak = units(quote.ath.close);
   const target100 = peak * BigInt(100 - threshold);
   const gap100 = close * 100n - target100;

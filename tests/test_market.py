@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from update_market import (blank, calendar, expected_sessions, history, licensed_rows, publish,
                            update)
 from update_market import fetch, parse_twse, twse_month, twse_peak, twse_rows, us_quote
-from validate_market import SYMBOLS, keys, validate
+from validate_market import SYMBOLS, coverage, keys, validate
 
 
 def moment(value):
@@ -210,6 +210,27 @@ class MarketTest(unittest.TestCase):
         self.assertEqual(snapshot["markets"]["us"]["instruments"]["SPX"]["issue"], "source_failed")
         self.assertEqual(snapshot["markets"]["us"]["instruments"]["VIX"]["quote"]["grade"], "official")
         self.assertEqual(validate(snapshot), 18)
+
+    def test_close_is_independent_of_missing_and_disputed_ohlc(self):
+        expected = ["2026-11-25", "2026-11-27"]
+        feeds = [{"provider": "One", "url": "https://one.invalid/data"},
+                 {"provider": "Two", "url": "https://two.invalid/data"}]
+        primary = {date: fake_row("SPX", date) for date in expected}
+        other = {expected[-1]: {"date": expected[-1], "close": "100", "open": "99"}}
+        with patch("update_market.configured_feed", side_effect=[primary, other]):
+            pair, _, grade, ath = us_quote("SPX", expected, self.us, feeds)
+        self.assertEqual((pair, grade), ([{"date": expected[-1], "close": "100"}], "cross_checked"))
+        self.assertFalse(ath["verified"])
+
+        snapshot = blank()
+        def partial(symbol, dates, *_args):
+            return [fake_row("VIX", dates[-1])], ["Example Official"], "official", None
+        update(snapshot, "us", NOW, self.us, {}, partial)
+        self.assertEqual(coverage(snapshot), (8, 0, 0))
+
+        csv_data = ("symbol,date,session,basis,close,high\n"
+                    "SPX,2026-11-27,regular,price_index,100,98\n")
+        self.assertEqual(list(licensed_rows(csv_data, "SPX")), [{"date": expected[-1], "close": "100"}])
 
     def test_public_json_excludes_secrets_fixture_and_personal_data(self):
         path = ROOT / "v3/market_snapshot.json"

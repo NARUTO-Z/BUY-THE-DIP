@@ -84,3 +84,19 @@ node --test tests/browser.test.mjs
 ```
 
 校驗器會輸出快照實有的核心數值數量。只有 9 檔雙日 OHLC 和 2 筆 VIX 收盤全部存在時，才會通過 `python scripts/validate_market.py v3/market_snapshot.json --complete`。瀏覽器測試由暫用本機伺服器回傳合成行情，測試資料不會寫入公開快照。可用 `python -m http.server 8000` 本機開啟 `http://localhost:8000/v3/`，個人試算資料與正式網站分開儲存。
+
+## P1–P3 與私人版上線前驗證
+
+| 分級 | 內容與缺值處理 |
+| --- | --- |
+| P1 | 正常時段最近收盤可獨立保存。完整歷史基準及價格口徑驗證後，才視為核心策略可用及評估正式加碼門檻。 |
+| P2 | 有前一有效交易日收盤才計算單日變化或 VIX 變動。兩個來源的前收不一致時，最新一致的收盤仍保留。 |
+| P3 | OHLC 欄位按可用性保存。交叉核對來源的開、高、低不一致時只顯示一致欄位。完整雙日 OHLC 才繪製 K 線；跳空和振幅按各自所需欄位計算。 |
+
+網頁與校驗器顯示三個分母。核心行情為快照中存在的欄位數／74（包含保留舊值）；核心策略為九檔中最新收盤經官方或交叉核對、且 ATH 已驗證的標的／9；雙日收盤為兩個預期交易日皆有收盤的標的／10，含 VIX。網頁另外把逾時與讀取失敗排除於後兩個可用率。
+
+私人部署候選為 `NARUTO-Z/BUY-THE-DIP-PRIVATE`（私有 Actions、Workers、Access、D1）。公開 Pages 成品採明確檔案清單；私人資料放在私人環境，使用獨立儲存及格式封套。公開快照格式驗證會拒絕封套。部署後對每個正式及預覽 origin 執行 `python scripts/private_access_check.py <origin> <team.cloudflareaccess.com>`，驗證匿名首頁、快照和更新路由被阻擋。再用本人登入及受限服務權杖實測讀寫矩陣，包含有效服務憑證只可寫、其他帳號禁止、快照不使用公開快取。離線測試只驗證探測器與隔離規則。
+
+免費帳戶測試工具為 `python scripts/probe_private_sources.py`。從本機環境或私人 Actions Secrets 注入 `TWELVE_DATA_API_KEY`、`ALPHA_VANTAGE_API_KEY`、`MASSIVE_API_KEY`，可逐一注入。程式只回報候選日期和數量，單次上限分別為 3、3、1 次，遇到限制或錯誤停止該供應商。正式排程的跨執行額度控管仍屬私人部署工作。
+
+FRED 的 `SP500`、`DJIA`、`NASDAQSOX`、`VIXCLS` 可提供日收盤作為 P1/P2 候選。前兩者的 FRED 歷史約十年，SOX 實測起於 2004 年，均無法單靠該歷史證明上市或發行以來 ATH。逐序列核對條款、最新交易日及價格口徑；FRED 的一般個人使用條款不代替 S&P、Nasdaq、Cboe 的資料權利。指數發行商的歷史可用於確認基準，但需確認下載及留存條件。ETF 發行商資料可核對分割、成立日與報酬口徑，NAV 或市場報酬不能代替交易所正常時段收盤。[FRED API 條款](https://fred.stlouisfed.org/docs/api/terms_of_use.html) · [指數序列](https://fred.stlouisfed.org/graph/?id=SP500%2CDJIA%2CNASDAQSOX) · [VIX](https://fred.stlouisfed.org/series/VIXCLS/)

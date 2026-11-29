@@ -43,7 +43,16 @@ test('v3 browser layout, quotes, failure retention, polls and local-only simulat
     if (path === 'market_snapshot.json') {
       requests++;
       if (mode === 'error') return response.writeHead(503).end();
-      return response.writeHead(200, { 'content-type': contentType }).end(JSON.stringify(fixture(mode === 'full')));
+      const data = fixture(mode !== 'missing');
+      if (mode === 'partial') {
+        const { SPX, VIX } = data.markets.us.instruments;
+        SPX.quote.rows = SPX.quote.rows.slice(-1).map(({ date, close }) => ({ date, close }));
+        SPX.quote.ath.verified = true;
+        SPX.quote.grade = 'cross_checked';
+        SPX.quote.sources = ['Fixture One', 'Fixture Two'];
+        VIX.quote.rows = VIX.quote.rows.slice(-1);
+      }
+      return response.writeHead(200, { 'content-type': contentType }).end(JSON.stringify(data));
     }
     response.writeHead(200, { 'content-type': contentType });
     return response.end(await readFile(new URL(path || 'index.html', root)));
@@ -74,6 +83,15 @@ test('v3 browser layout, quotes, failure retention, polls and local-only simulat
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `overflow at ${width}px`);
     }
     await page.setViewportSize({ width: 360, height: 810 });
+
+    mode = 'partial';
+    await page.getByRole('button', { name: '重新讀取' }).click();
+    await page.locator('#update-status').getByText(/核心行情 66\/74.*核心策略可用 1\/9.*雙日收盤 8\/10/).waitFor();
+    const spx = page.locator('[data-symbol="SPX"]');
+    assert.equal(await spx.locator('.quote').textContent(), '56.25');
+    assert.equal(await spx.getByText('正式達標', { exact: true }).count(), 1);
+    assert.equal(await spx.locator('.no-chart').count(), 1);
+    assert.match(await page.locator('#vix-card').innerText(), /前收缺值/);
 
     mode = 'full';
     await page.clock.fastForward(300000);

@@ -17,7 +17,7 @@ const issues = { pending: '尚未同步', source_unconfigured: '尚未設定具�
 const grades = { official: '官方來源', cross_checked: '獨立來源交叉驗證', candidate: '單一來源候選' };
 const colors = ['#4de4ae', '#79cdff', '#ffc66c'];
 const money = amount => 'NT$ ' + amount.toLocaleString('en-US');
-const fmt = value => fixed(units(value));
+const fmt = value => value === undefined ? '—' : fixed(units(value));
 const sign = value => value > 0n ? 'up' : value < 0n ? 'down' : '';
 const positive = (formatted, value) => (value > 0n ? '+' : '') + formatted;
 const timeFmt = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', dateStyle: 'medium', timeStyle: 'medium' });
@@ -67,9 +67,9 @@ function issueTag(issue, quote) {
 }
 
 function drawdown(quote) {
-  if (!quote) return { value: '—', width: 0, color: '#4de4ae' };
+  if (!quote?.ath) return { value: '—', width: 0, color: '#4de4ae' };
   const peak = units(quote.ath.close);
-  const delta = peak - units(quote.rows[1].close);
+  const delta = peak - units(quote.rows.at(-1).close);
   const percent = Number(delta * 10000n / peak) / 100;
   const color = percent >= 40 ? '#ff7884' : percent >= 30 ? '#ff9861' : percent >= 20 ? '#ffc66c' : '#4de4ae';
   return { value: fixed(delta * 100n, peak) + '%', width: Math.min(percent / 40 * 100, 100), color };
@@ -86,30 +86,33 @@ function targetRow(quote, issue, threshold, etf) {
 
 function card(symbol, etf) {
   const { quote, issue } = instrument(symbol);
-  const [prev, last] = quote?.rows ?? [];
+  const [last, prev] = quote ? [...quote.rows].reverse() : [];
+  const completeCandles = !!prev && [last, prev].every(row => ["open", "high", "low"].every(key => key in row));
   const bar = drawdown(quote);
-  const delta = last ? units(last.close) - units(prev.close) : 0n;
+  const delta = prev ? units(last.close) - units(prev.close) : 0n;
   const levels = etf ? thresholds : ['TAIEX', 'SPX', 'NDX'].includes(symbol) ? [20] : [];
   const table = quote ? `<details class="sessions"><summary>雙日 OHLC</summary><table aria-label="${symbol} 雙日 OHLC">
     <thead><tr><th scope="col">交易日</th><th scope="col">開</th><th scope="col">高</th><th scope="col">低</th><th scope="col">收</th></tr></thead>
-    <tbody>${[last, prev].map(row => `<tr><th scope="row">${safe(row.date)}</th>${['open', 'high', 'low', 'close'].map(key => `<td>${fmt(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></details>` : '';
-  const extra = quote ? `跳空 ${positive(change(units(last.open), units(prev.close)), units(last.open) - units(prev.close))}% · 振幅 ${fixed((units(last.high) - units(last.low)) * 100n, units(prev.close))}%` : '跳空 — · 振幅 —';
+    <tbody>${[...quote.rows].reverse().map(row => `<tr><th scope="row">${safe(row.date)}</th>${['open', 'high', 'low', 'close'].map(key => `<td>${fmt(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></details>` : '';
+  const gap = prev && last.open ? units(last.open) - units(prev.close) : null;
+  const spread = prev && last.high && last.low ? fixed((units(last.high) - units(last.low)) * 100n, units(prev.close)) + '%' : '—';
+  const extra = `跳空 ${gap === null ? '—' : positive(change(units(last.open), units(prev.close)), gap) + '%'} · 振幅 ${spread}`;
   return `<article class="card market-card" data-symbol="${symbol}">
     <div class="market-heading"><h3>${symbol} <span class="market-name">${names[symbol]}</span></h3>
       <span class="source">${sourceTag(quote)}</span></div>
     <div class="quote-line"><span class="quote">${last ? fmt(last.close) : '—'}</span>
-      <span class="metric ${sign(delta)}">${last ? positive(change(units(last.close), units(prev.close)), delta) + '%' : '—'}</span></div>
-    <p class="muted">最近兩個交易日 ${last ? `${safe(last.date)} · ${safe(prev.date)}` : '—'}</p>
+      <span class="metric ${sign(delta)}">${prev ? positive(change(units(last.close), units(prev.close)), delta) + '%' : '—'}</span></div>
+    <p class="muted">最近兩個交易日 ${last ? `${safe(last.date)} · ${prev ? safe(prev.date) : '前收缺值'}` : '—'}</p>
     ${issueTag(issue, quote)}
-    <div class="bar-label"><span>${quote?.ath.verified ? '收盤回檔' : '相對已觀測高點回檔'}</span><strong>${bar.value}</strong></div>
+    <div class="bar-label"><span>${quote?.ath?.verified ? '收盤回檔' : '相對已觀測高點回檔'}</span><strong>${bar.value}</strong></div>
     <div class="risk-bar" aria-label="回檔 ${bar.value}" role="img">
       <span class="fill" style="width:${bar.width}%;background:${bar.color}"></span>
       <i class="tick" style="left:50%"></i><i class="tick" style="left:75%"></i>
     </div>
     <div class="ticks"><span>0%</span><span>20%</span><span>30%</span><span>40%</span></div>
-    <p class="muted">${quote?.ath.verified ? '歷史最高收盤' : '已觀測最高收盤（參考）'} ${quote ? `${fmt(quote.ath.close)} · ${safe(quote.ath.date)}` : '—'}</p>
-    ${quote ? `<p class="muted">觀測起點 ${safe(quote.ath.start)}${quote.ath.coverage === 'observations_only' ? ' · 區間可能缺日' : ''} · ${quote.basis === 'split_adjusted' ? '分割一致口徑' : quote.basis === 'as_traded' ? '交易原價' : '價格指數'}</p>
-      <canvas id="chart-${symbol}" role="img" aria-label="${symbol} 雙日 K 線與前收盤虛線"></canvas>` :
+    <p class="muted">${quote?.ath?.verified ? '歷史最高收盤' : '已觀測最高收盤（參考）'} ${quote?.ath ? `${fmt(quote.ath.close)} · ${safe(quote.ath.date)}` : '—'}</p>
+    ${quote?.ath ? `<p class="muted">觀測起點 ${safe(quote.ath.start)}${quote.ath.coverage === 'observations_only' ? ' · 區間可能缺日' : ''} · ${quote.basis === 'split_adjusted' ? '分割一致口徑' : quote.basis === 'as_traded' ? '交易原價' : '價格指數'}</p>` : ''}
+    ${completeCandles ? `<canvas id="chart-${symbol}" role="img" aria-label="${symbol} 雙日 K 線與前收盤虛線"></canvas>` :
       '<div class="no-chart">雙日 K 線缺值</div>'}
     <p class="muted metric">${extra}</p>${table}
     <div class="targets">${levels.map(level => targetRow(quote, issue, level, etf)).join('')}</div>
@@ -178,15 +181,15 @@ function renderMarkets() {
   charts.forEach(({ canvas }) => resize.observe(canvas));
 
   const { quote, issue } = instrument('VIX');
-  const [prev, last] = quote?.rows ?? [];
-  const delta = last ? units(last.close) - units(prev.close) : 0n;
+  const [last, prev] = quote ? [...quote.rows].reverse() : [];
+  const delta = prev ? units(last.close) - units(prev.close) : 0n;
   const active = last ? vixLevel(last.close) : -1;
   byId('vix-card').innerHTML = `<div class="market-heading"><h3>${vixLevels[active]?.[0] ?? '市場狀態缺值'}</h3>
       <span class="source">${sourceTag(quote)}</span></div>
     <div class="quote-line"><span class="quote">${last ? fmt(last.close) : '—'}</span>
-      <span class="metric ${sign(delta)}">${last ? positive(fixed(delta), delta) + ' 點 · ' +
+      <span class="metric ${sign(delta)}">${prev ? positive(fixed(delta), delta) + ' 點 · ' +
       positive(change(units(last.close), units(prev.close)), delta) + '%' : '—'}</span></div>
-    <p class="muted">${last ? `${safe(last.date)} · 前值 ${fmt(prev.close)}（${safe(prev.date)}）` : '雙日 VIX 收盤缺值'}</p>
+    <p class="muted">${last ? `${safe(last.date)} · ${prev ? `前值 ${fmt(prev.close)}（${safe(prev.date)}）` : '前收缺值'}` : '雙日 VIX 收盤缺值'}</p>
     ${issueTag(issue, quote)}
     <div class="levels" role="img" aria-label="VIX 五階市場狀態">
       ${vixLevels.map(([label, range, color], index) =>
@@ -280,13 +283,20 @@ function renderSimulator(save = false) {
 }
 
 function statusText(data) {
+  const symbols = [...indices, ...etfs, 'VIX'];
+  const coverage = symbols.map(symbol => ({ symbol, ...instrument(symbol) }));
+  const values = coverage.reduce((sum, item) => sum + (item.quote?.rows.reduce(
+    (count, row) => count + ['open', 'high', 'low', 'close'].filter(key => key in row).length, 0) ?? 0), 0);
+  const strategy = coverage.filter(({ symbol, quote, issue }) => symbol !== 'VIX' && !issue &&
+    quote?.ath?.verified && ['official', 'cross_checked'].includes(quote.grade)).length;
+  const dual = coverage.filter(({ quote, issue }) => !issue && quote?.rows.length === 2).length;
   const groups = Object.entries(data.markets).map(([name, group]) => {
     const label = name === 'tw' ? '台股' : '美股';
     const instruments = Object.values(group.instruments);
     const verified = instruments.map(item => item.quote?.verified_at).filter(Boolean).sort().at(-1);
     return `${label} ${verified ? timeFmt.format(new Date(verified)) : '尚無有效同步'}${instruments.some(item => item.issue) ? '（部分或全部行情待更新）' : ''}`;
   });
-  return `最近嘗試（台北） ${data.updated_at ? timeFmt.format(new Date(data.updated_at)) : '尚未執行'} · ${groups.join(' · ')}`;
+  return `最近嘗試（台北） ${data.updated_at ? timeFmt.format(new Date(data.updated_at)) : '尚未執行'} · ${groups.join(' · ')} · 核心行情 ${values}/74 · 核心策略可用 ${strategy}/9 · 雙日收盤 ${dual}/10`;
 }
 
 function checkPayload(data) {
@@ -296,14 +306,15 @@ function checkPayload(data) {
     if (!item) throw new Error('snapshot symbol');
     const quote = item.quote;
     if (!quote) continue;
-    if (!grades[quote.grade] || quote.rows.length !== 2 || quote.session !== 'regular' ||
+    if (!grades[quote.grade] || quote.rows.length < 1 || quote.rows.length > 2 || quote.session !== 'regular' ||
         !Array.isArray(quote.sources)) throw new Error('snapshot quote');
     for (const row of quote.rows) {
       for (const key of symbol === 'VIX' ? ['close'] : ['open', 'high', 'low', 'close']) {
+        if (key !== 'close' && !(key in row)) continue;
         if (!/^[0-9]{1,12}(\.[0-9]{1,12})?$/.test(row[key]) || units(row[key]) <= 0n) throw new Error('snapshot price');
       }
     }
-    if (symbol !== 'VIX' && units(quote.ath.close) <= 0n) throw new Error('snapshot baseline');
+    if (symbol !== 'VIX' && quote.ath && units(quote.ath.close) <= 0n) throw new Error('snapshot baseline');
   }
 }
 
@@ -317,9 +328,9 @@ async function refresh() {
     const data = await response.json();
     checkPayload(data);
     if (snapshot?.updated_at && (!data.updated_at || data.updated_at < snapshot.updated_at)) throw new Error('snapshot regression');
-    const text = statusText(data);
     snapshot = data;
     refreshFailed = false;
+    const text = statusText(data);
     renderMarkets();
     renderSimulator();
     byId('update-status').textContent = text;
